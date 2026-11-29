@@ -6,7 +6,11 @@ import { config } from '../config.js'
 
 export const localDir = path.resolve(process.env.LOCAL_STORAGE_DIR || 'uploads')
 const base = () => `${config.supabaseUrl}/storage/v1`
-const headers = (extra) => ({ Authorization: `Bearer ${config.supabaseKey}`, apikey: config.supabaseKey, ...extra })
+// New secret keys (sb_secret_...) are not JWTs: they go in `apikey` only. Legacy service_role keys also need Bearer.
+export function authHeaders(key) {
+  return key.startsWith('eyJ') ? { apikey: key, Authorization: `Bearer ${key}` } : { apikey: key }
+}
+const headers = (extra) => ({ ...authHeaders(config.supabaseKey), ...extra })
 async function call(url, options) {
   const res = await fetch(url, { ...options, signal: AbortSignal.timeout(20_000) })
   if (!res.ok) throw new Error(`storage ${res.status}: ${(await res.text()).slice(0, 200)}`)
