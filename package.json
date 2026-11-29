@@ -1,0 +1,13 @@
+{
+  "name": "kaziagent",
+  "private": true,
+  "scripts": {
+    "setup": "npm ci --prefix server && npm ci --include=dev --prefix client",
+    "build": "npm run build --prefix client",
+    "migrate": "npm run migrate --prefix server",
+    "create-admin": "npm run create-admin --prefix server",
+    "start": "npm start --prefix server",
+    "test": "npm test --prefix server"
+  },
+  "engines": { "node": ">=22" }
+}

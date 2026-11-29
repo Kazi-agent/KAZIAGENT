@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: kaziagent
+    runtime: node
+    plan: free
+    region: frankfurt
+    buildCommand: npm run setup && npm run build
+    startCommand: npm run migrate && npm start
+    healthCheckPath: /api/health
+    envVars:
+      - { key: NODE_VERSION, value: "22" }
+      - { key: NODE_ENV, value: production }
+      - { key: TRUST_PROXY, value: "1" }
+      - { key: DATABASE_SSL, value: "true" }
+      - { key: STORAGE_DRIVER, value: supabase }
+      - { key: SUPABASE_BUCKET, value: cvs }
+      - { key: EMPLOYEE_FEE_ENABLED, value: "true" }
+      - { key: JWT_SECRET, generateValue: true }
+      - { key: DATABASE_URL, sync: false }
+      - { key: DATABASE_CA_CERT, sync: false }
+      - { key: SUPABASE_URL, sync: false }
+      - { key: SUPABASE_SERVICE_KEY, sync: false }
+      - { key: BREVO_API_KEY, sync: false }
+      - { key: MAIL_FROM, sync: false }
+      - { key: VITE_SUPPORT_CONTACT, sync: false }
