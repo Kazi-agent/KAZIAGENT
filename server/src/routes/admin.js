@@ -5,7 +5,7 @@ import { q, one, tx } from '../db.js'
 import { fail, parse } from '../lib/errors.js'
 import { requireRole } from '../lib/auth.js'
 import { flushQueue } from '../lib/mailer.js'
-import { notify, createApplication, tryUnlock } from '../lib/core.js'
+import { notify, approvePayment } from '../lib/core.js'
 import { uuid } from '../lib/shared.js'
 import { flagRefunds } from './employer.js'
 
@@ -31,8 +31,8 @@ r.get('/stats', async (_req, res) => {
 r.get('/payments', async (req, res) => {
   const { page, offset, find } = paging(req)
   const status = ['PENDING', 'APPROVED', 'REJECTED', 'REFUNDED', 'NEEDS_REFUND'].includes(req.query.status) ? req.query.status : 'PENDING'
-  const rows = await q(`select p.id, coalesce(ep.full_name, bp.company_name, 'Deleted user') name, u.role, p.amount, p.mpesa_code "mpesaCode", p.phone, p.status, p.created_at "createdAt", p.needs_refund "needsRefund", j.title "jobTitle", a.id "applicationId", p.reject_reason "rejectReason", p.refund_reference "refundReference"
-    from payments p join users u on u.id=p.user_id left join employee_profiles ep on ep.user_id=u.id left join employer_profiles bp on bp.user_id=u.id
+  const rows = await q(`select p.id, coalesce(ep.full_name, bp.company_name, 'Deleted user') name, u.role, p.amount, p.mpesa_code "mpesaCode", p.phone, p.status, p.created_at "createdAt", p.needs_refund "needsRefund", j.title "jobTitle", a.id "applicationId", p.reject_reason "rejectReason", p.refund_reference "refundReference", p.auto_approved "autoApproved", sm.amount::float "smsAmount"
+    from payments p left join mpesa_sms sm on sm.mpesa_code=p.mpesa_code join users u on u.id=p.user_id left join employee_profiles ep on ep.user_id=u.id left join employer_profiles bp on bp.user_id=u.id
     left join applications a on a.id=p.application_id left join jobs j on j.id=a.job_id
     where ${status === 'NEEDS_REFUND' ? "p.needs_refund and p.status in ('PENDING','APPROVED') and $1::text is not null" : 'p.status=$1'}
       and (p.mpesa_code ilike $2 or p.phone ilike $2 or coalesce(ep.full_name,bp.company_name,'') ilike $2)
@@ -48,19 +48,7 @@ r.post('/payments/:id/approve', async (req, res) => {
     if (p.status === 'APPROVED') return 'already'
     if (p.status !== 'PENDING') fail(409, 'This payment is no longer pending.')
     if ((await one('select status from users where id=$1', [p.user_id], c)).status !== 'ACTIVE') fail(409, 'This account is not active. Reject or refund the payment.')
-    await q("update payments set status='APPROVED', reviewed_at=now(), reviewed_by=$2 where id=$1", [id, req.user.id], c)
-    if (p.purpose === 'SUBSCRIPTION') {
-      // a second approved payment extends the period instead of overlapping it
-      await q(`insert into subscriptions(user_id,payment_id,starts_at,ends_at)
-        select $1,$2,s, s + make_interval(days => $3) from (select greatest(now(), coalesce(max(ends_at), now())) s from subscriptions where user_id=$1 and revoked_at is null) x`, [p.user_id, id, config.employeeDays], c)
-      for (const i of await q('delete from apply_intents where employee_id=$1 returning job_id', [p.user_id], c)) await createApplication(c, p.user_id, i.job_id, id)
-      for (const a of await q('select id from applications where employee_id=$1', [p.user_id], c)) await tryUnlock(c, a.id)
-      await notify(c, p.user_id, `Your KES ${p.amount} payment is approved. Your access is active.`, `approved:${id}`)
-    } else {
-      const unlocked = await tryUnlock(c, p.application_id)
-      if (!unlocked) await q(`update payments set needs_refund=true where id=$1 and exists(select 1 from applications a join jobs j on j.id=a.job_id where a.id=$2 and j.status<>'OPEN')`, [id, p.application_id], c)
-      await notify(c, p.user_id, `Your KES ${p.amount} payment is approved.`, `approved:${id}`)
-    }
+    await approvePayment(c, p, req.user.id)
     await audit(c, req, 'APPROVE_PAYMENT', id)
     return 'approved'
   })

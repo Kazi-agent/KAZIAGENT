@@ -16,6 +16,7 @@ import employeeRoutes from './routes/employee.js'
 import employerRoutes from './routes/employer.js'
 import accountRoutes from './routes/account.js'
 import adminRoutes from './routes/admin.js'
+import smsRoutes from './routes/sms.js'
 
 export const redact = (s) => String(s).replace(/(?:\+?254|0)[17]\d{8}/g, '[phone]').replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, '[email]').replace(/\b(?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{10}\b/g, '[code]').replace(/eyJ[\w-]+\.[\w-]+\.[\w-]+/g, '[token]')
 
@@ -26,8 +27,8 @@ app.use(helmet({ contentSecurityPolicy: { directives: { defaultSrc: ["'self'"], 
 app.use((req, _res, next) => { req.id = crypto.randomUUID().slice(0, 8); next() })
 app.use('/api', cors({ origin: config.appUrl, credentials: true }), limit(600), express.json({ limit: '50kb' }), cookieParser(), (req, res, next) => {
   res.set('Cache-Control', 'no-store')
-  // CSRF: another website cannot add this header without passing CORS
-  if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && req.get('x-requested-with') !== 'kaziagent') return res.status(403).json({ success: false, message: 'Request not allowed.' })
+  // CSRF: another website cannot add this header without passing CORS (/sms uses a secret instead)
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && req.get('x-requested-with') !== 'kaziagent' && !req.path.startsWith('/sms/')) return res.status(403).json({ success: false, message: 'Request not allowed.' })
   next()
 })
 app.use('/api', publicRoutes)
@@ -36,6 +37,7 @@ app.use('/api/employee', employeeRoutes)
 app.use('/api/employer', employerRoutes)
 app.use('/api/account', accountRoutes)
 app.use('/api/admin', adminRoutes)
+app.use('/api/sms', smsRoutes)
 app.use('/api', (_req, res) => res.status(404).json({ success: false, message: 'Not found.' }))
 
 const dist = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../client/dist')

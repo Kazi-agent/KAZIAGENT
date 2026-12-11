@@ -9,7 +9,7 @@ import { inspectCv, skillsFromText } from '../lib/cv.js'
 import { saveFile, removeFile } from '../lib/storage.js'
 import { accessStatus, createApplication, MATCH_SQL, isUnlocked } from '../lib/core.js'
 import { upload, checkProfileText } from './auth.js'
-import { submitPayment, SUBMITTED } from './payments-shared.js'
+import { submitPayment, SUBMITTED, CONFIRMED } from './payments-shared.js'
 
 const r = Router()
 r.use(requireRole('employee'))
@@ -68,10 +68,10 @@ r.post('/jobs/:id/apply', async (req, res) => {
 r.get('/payment', async (req, res) => res.json({ success: true, access: await accessStatus(req.user.id), payment: await latestSubPayment(req.user.id) }))
 r.post('/payment', limit(15, 60), async (req, res) => {
   if (!config.employeeFeeEnabled) fail(409, 'No payment is needed.')
-  await submitPayment(req.user.id, 'SUBSCRIPTION', null, config.employeeFee, req.body, async (c) => {
+  const confirmed = await submitPayment(req.user.id, 'SUBSCRIPTION', null, config.employeeFee, req.body, async (c) => {
     if ((await accessStatus(req.user.id, c)).status === 'ACTIVE') fail(409, 'Your access is already active.')
   })
-  res.status(201).json({ success: true, message: SUBMITTED })
+  res.status(201).json({ success: true, confirmed, message: confirmed ? CONFIRMED : SUBMITTED })
 })
 
 // applications, with employer contact only for live unlocks
