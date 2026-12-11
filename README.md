@@ -69,6 +69,26 @@ Set `server/.env` with your Supabase `DATABASE_URL`, `DATABASE_SSL=true` and `DA
 - Files on Render's disk are lost, which is why CVs go to Supabase Storage.
 - Render advises against the free plan for production. Upgrade before taking real payments.
 
+## Automatic M-Pesa checking (SMS forwarding)
+The phone that owns the Buy Goods till gets an SMS for every payment. An SMS-forwarding app on that phone sends each one
+to the server. When the SMS and the code a user typed have the **same code and exactly the same amount** (KES 100 or 500),
+the payment is approved on the spot. Anything else stays Pending for you. Payments are never approved on a guess.
+
+1. In Render add `SMS_WEBHOOK_SECRET` (24+ random characters). Save and deploy. Never commit it.
+2. On the till phone install an app that forwards SMS to a web address (search "SMS forwarder webhook"). Set:
+   - URL: `https://YOUR-SITE.onrender.com/api/sms/mpesa`, method POST
+   - Header `X-Webhook-Secret: YOUR_SECRET`. If the app cannot add headers, use the URL `...?key=YOUR_SECRET`
+   - JSON body: `{"from":"<sender>","message":"<message text>"}` (use the app's own placeholders for sender and text)
+   - Forward only messages from `MPESA`
+   - Turn off battery saving for the app, or Android may stop it.
+3. Test: send yourself a small payment and submit its code. The admin Payments page shows "Auto-approved".
+   Pending rows show "No SMS yet" or "SMS says KES x" when the amount differs.
+4. Free Render sleeps and may miss an SMS while asleep. Upgrade before real money. The forwarder app should retry on failure.
+   A code that arrives before the user submits it is stored and matched later.
+
+Limits: SMS sender names can be faked, so keep comparing your till statement with the Payments list (Approved + auto).
+The server stores only the M-Pesa code and amount from each SMS, not names or phone numbers.
+
 ## XAMPP
 XAMPP is made for PHP with MySQL/MariaDB. This app needs Node.js and PostgreSQL, so it cannot be hosted
 in XAMPP's `htdocs`. For local use, follow "Run on your PC" above; XAMPP is not needed.
@@ -94,6 +114,7 @@ in XAMPP's `htdocs`. For local use, follow "Run on your PC" above; XAMPP is not 
 - Files are checked for type and structure but are NOT virus scanned. Add scanning before launch.
 - In-app unlock notes omit the phone number; the email includes it, as specified.
 - Records of deleted accounts' payments are kept. Set your own retention rules for them.
+- Auto-approval trusts the forwarded SMS. A faked SMS from outside could confirm a payment that never happened, so reconcile with the till statement.
 - Rate limits are held in memory, so they apply per server instance.
 
 ## Before launch

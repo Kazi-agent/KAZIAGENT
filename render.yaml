@@ -16,6 +16,7 @@ services:
       - { key: SUPABASE_BUCKET, value: cvs }
       - { key: EMPLOYEE_FEE_ENABLED, value: "true" }
       - { key: JWT_SECRET, generateValue: true }
+      - { key: SMS_WEBHOOK_SECRET, generateValue: true }
       - { key: DATABASE_URL, sync: false }
       - { key: DATABASE_CA_CERT, sync: false }
       - { key: SUPABASE_URL, sync: false }

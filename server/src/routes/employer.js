@@ -8,7 +8,7 @@ import { score, badge } from '../lib/matching.js'
 import { hasContact } from '../lib/contact-filter.js'
 import { signedUrl } from '../lib/storage.js'
 import { MATCH_SQL, isUnlocked, eligible } from '../lib/core.js'
-import { submitPayment, SUBMITTED } from './payments-shared.js'
+import { submitPayment, SUBMITTED, CONFIRMED } from './payments-shared.js'
 
 const r = Router()
 r.use(requireRole('employer'))
@@ -111,13 +111,13 @@ r.post('/applicants/:id/decline', async (req, res) => {
 })
 r.post('/applicants/:id/pay', limit(15, 60), async (req, res) => {
   const m = await ownApplication(req.user.id, req.params.id)
-  await submitPayment(req.user.id, 'UNLOCK', m.application_id, config.employerFee, req.body, async (c) => {
+  const confirmed = await submitPayment(req.user.id, 'UNLOCK', m.application_id, config.employerFee, req.body, async (c) => {
     const now = await one(`${MATCH_SQL} where a.id=$1`, [m.application_id], c)
     if (!now.job_open) fail(409, 'This job is closed.')
     if (!eligible(now) || now.employee_status !== 'ACTIVE' || now.rejected_by_employer) fail(409, 'This applicant is not available.')
     if (await one("select 1 from payments where application_id=$1 and status='APPROVED'", [m.application_id], c) || now.unlock_expires) fail(409, 'This applicant is already paid for.')
   })
-  res.status(201).json({ success: true, message: SUBMITTED })
+  res.status(201).json({ success: true, confirmed, message: confirmed ? CONFIRMED : SUBMITTED })
 })
 
 async function unlockedMatch(userId, id) {

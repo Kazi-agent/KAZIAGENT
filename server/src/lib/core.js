@@ -63,3 +63,21 @@ export async function tryUnlock(client, applicationId) {
   }
   return true
 }
+
+// Marks a locked PENDING payment as approved and gives the access it pays for.
+// reviewerId is null when the payment was approved automatically from an M-Pesa SMS.
+export async function approvePayment(c, p, reviewerId) {
+  await q("update payments set status='APPROVED', reviewed_at=now(), reviewed_by=$2, auto_approved=$3 where id=$1", [p.id, reviewerId, reviewerId === null], c)
+  if (p.purpose === 'SUBSCRIPTION') {
+    // a second approved payment extends the period instead of overlapping it
+    await q(`insert into subscriptions(user_id,payment_id,starts_at,ends_at)
+      select $1,$2,s, s + make_interval(days => $3) from (select greatest(now(), coalesce(max(ends_at), now())) s from subscriptions where user_id=$1 and revoked_at is null) x`, [p.user_id, p.id, config.employeeDays], c)
+    for (const i of await q('delete from apply_intents where employee_id=$1 returning job_id', [p.user_id], c)) await createApplication(c, p.user_id, i.job_id, p.id)
+    for (const a of await q('select id from applications where employee_id=$1', [p.user_id], c)) await tryUnlock(c, a.id)
+    await notify(c, p.user_id, `Your KES ${p.amount} payment is approved. Your access is active.`, `approved:${p.id}`)
+  } else {
+    const unlocked = await tryUnlock(c, p.application_id)
+    if (!unlocked) await q(`update payments set needs_refund=true where id=$1 and exists(select 1 from applications a join jobs j on j.id=a.job_id where a.id=$2 and j.status<>'OPEN')`, [p.id, p.application_id], c)
+    await notify(c, p.user_id, `Your KES ${p.amount} payment is approved.`, `approved:${p.id}`)
+  }
+}

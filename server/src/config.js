@@ -26,6 +26,7 @@ export const config = {
     auth: { user: env.SMTP_USER, pass: env.SMTP_PASS },
   } : null,
   brevoKey: env.BREVO_API_KEY || '',
+  smsSecret: env.SMS_WEBHOOK_SECRET || '',
   mailFrom: env.MAIL_FROM || 'KaziAgent <no-reply@example.com>',
   trustProxy: Number(env.TRUST_PROXY || 0),
   till: '8334030',
@@ -41,5 +42,6 @@ export const config = {
 if (isProd) {
   if (config.jwtSecret.length < 32) throw new Error('JWT_SECRET must be at least 32 characters')
   if (!config.smtp && !config.brevoKey) throw new Error('Email settings are required in production: BREVO_API_KEY or SMTP_HOST')
+  if (config.smsSecret && config.smsSecret.length < 24) throw new Error('SMS_WEBHOOK_SECRET must be at least 24 characters')
   if (config.storage !== 'supabase' || !config.supabaseUrl || !config.supabaseKey) throw new Error('Supabase Storage settings are required in production')
 }

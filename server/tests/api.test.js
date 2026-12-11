@@ -15,7 +15,7 @@ let server, base
 before(async () => {
   if (!/_test(\?|$)/.test(config.databaseUrl)) throw new Error('Refusing to wipe a database whose name does not end in _test')
   await q('drop schema public cascade; create schema public')
-  await q(fs.readFileSync(new URL('../migrations/001_init.sql', import.meta.url), 'utf8'))
+  for (const f of fs.readdirSync(new URL('../migrations/', import.meta.url)).sort()) await q(fs.readFileSync(new URL('../migrations/' + f, import.meta.url), 'utf8'))
   await q("insert into users(role,email,password_hash,email_verified) values('admin','admin@test.co',$1,true)", [await bcrypt.hash('Admin1234', 10)])
   server = app.listen(0); base = `http://localhost:${server.address().port}/api`
 })
@@ -269,4 +269,66 @@ test('extra: CSRF header, delete account', async () => {
   assert.equal((await api('POST', '/account/delete', { token: temp, body: { password: 'Secret123' } })).status, 200)
   assert.equal(await count("users where email='temp@test.co'"), 0)
   assert.equal((await api('GET', '/employee/dashboard', { token: temp })).status, 401)
+})
+
+// ---- M-Pesa SMS forwarding ----
+const { parseMpesaSms } = await import('../src/lib/mpesa-sms.js')
+const SECRET = 'test-sms-secret-0123456789abcdef'
+const smsText = (code, amount, who = 'JANE WANJIRU 254712345678') => `${code} Confirmed. You have received Ksh${Number(amount).toLocaleString('en-US', { minimumFractionDigits: 2 })} from ${who} on 11/12/26 at 9:15 PM. New Account balance is Ksh1,234.00. Transaction cost, Ksh0.00.`
+const sms = (body, headers = { 'x-webhook-secret': SECRET }) => fetch(base + '/sms/mpesa', { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) }).then(async (r) => ({ status: r.status, ...(await r.json()) }))
+const statusOf = async (code) => (await one('select status, auto_approved from payments where mpesa_code=$1 order by created_at desc limit 1', [code]))
+
+test('14. SMS parser accepts incoming payments only', () => {
+  assert.deepEqual(parseMpesaSms(smsText('UL4A1B2C3D', 100)), { code: 'UL4A1B2C3D', amount: 100 })
+  assert.deepEqual(parseMpesaSms('SK12ABC345 Confirmed. Ksh1,500.50 received from JOHN 0712345678 on 1/1/26.'), { code: 'SK12ABC345', amount: 1500.5 })
+  for (const bad of ['UL4A1B2C3D Confirmed. Ksh100.00 sent to SHOP on 1/1/26.', 'UL4A1B2C3D Confirmed. Ksh100.00 paid to SHOP.', 'Hello received Ksh100', 'UL4A1B2C3D Confirmed. Reversal of Ksh100.00 received', '', undefined]) assert.equal(parseMpesaSms(bad), null, String(bad))
+})
+
+test('15. SMS webhook needs the secret and ignores messages that are not payments', async () => {
+  assert.equal((await sms({ message: smsText('ZZ00000001', 100) }, {})).status, 401)
+  assert.equal((await sms({ message: smsText('ZZ00000001', 100) }, { 'x-webhook-secret': 'wrong-wrong-wrong-wrong-wrong' })).status, 401)
+  assert.equal((await sms({ message: smsText('ZZ00000001', 100), from: '0700111222' })).ignored, 'sender')
+  assert.equal((await sms({ message: 'Your airtime balance is Ksh10', from: 'MPESA' })).ignored, 'not a payment message')
+  assert.equal(await one("select 1 from mpesa_sms where mpesa_code='ZZ00000001'"), null)
+})
+
+test('16. payment is approved at once when the SMS arrives after the code is submitted', async () => {
+  const email = 'sms1@test.co', t = await newEmployee(email)
+  const code = mpesa()
+  assert.equal((await api('POST', '/employee/payment', { token: t, body: pay(100, code) })).message, 'Payment received. We will confirm shortly.')
+  assert.equal((await statusOf(code)).status, 'PENDING')
+  assert.equal((await sms({ message: smsText(code, 100), from: 'MPESA' })).status, 'APPROVED')
+  assert.deepEqual(await statusOf(code), { status: 'APPROVED', auto_approved: true })
+  assert.equal((await api('GET', '/employee/payment', { token: t })).access.status, 'ACTIVE')
+  assert.equal((await sms({ message: smsText(code, 100) })).status, 'DUPLICATE')
+  assert.equal(await count("subscriptions s join payments p on p.id=s.payment_id where p.mpesa_code='" + code + "'"), 1, 'approved once')
+})
+
+test('17. payment is approved at once when the SMS arrived before the code was submitted', async () => {
+  const t = await newEmployee('sms2@test.co')
+  const code = mpesa()
+  assert.equal((await sms({ message: smsText(code, 100) })).status, 'STORED')
+  const r = await api('POST', '/employee/payment', { token: t, body: pay(100, code) })
+  assert.equal(r.confirmed, true)
+  assert.equal(r.message, 'Payment confirmed. Thank you!')
+  assert.equal((await statusOf(code)).auto_approved, true)
+})
+
+test('18. wrong amount, wrong code or no SMS never auto-approves', async () => {
+  const t = await newEmployee('sms3@test.co')
+  const code = mpesa()
+  await sms({ message: smsText(code, 50) })
+  assert.equal((await api('POST', '/employee/payment', { token: t, body: pay(100, code) })).confirmed, false)
+  assert.equal((await statusOf(code)).status, 'PENDING', 'SMS said 50, user said 100')
+  const row = (await api('GET', '/admin/payments?status=PENDING', { token: admin })).payments.find((p) => p.mpesaCode === code)
+  assert.equal(row.smsAmount, 50, 'admin sees the SMS amount')
+  assert.equal((await sms({ message: smsText(mpesa(), 100) })).status, 'STORED')
+  assert.equal((await statusOf(code)).status, 'PENDING')
+})
+
+test('19. an employer unlock payment is approved from the SMS too', async () => {
+  const code = mpesa()
+  await q("insert into payments(user_id,purpose,application_id,amount,phone,mpesa_code) select j.employer_id,'UNLOCK',$1,500,'+254722000111',$2 from applications a join jobs j on j.id=a.job_id where a.id=$1", [appId, code])
+  assert.equal((await sms({ message: smsText(code, 500) })).status, 'APPROVED')
+  assert.deepEqual(await statusOf(code), { status: 'APPROVED', auto_approved: true })
 })
